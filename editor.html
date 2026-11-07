@@ -401,6 +401,7 @@
   class DemoDCLK {
     constructor(onMessage) {
       this.onMessage = onMessage;
+      this.fw = '1.6.3';                 // behaves like the latest firmware
       this.params = DEFAULTS.slice();
       this.run = [false, false]; this.pend = [false, false]; this.stopPend = [false, false];
       this.playReq = [false, false]; this.stopReq = [false, false];
@@ -469,7 +470,7 @@
     send(d) {
       if (!isOurs(d)) return;
       const cmd = d[4];
-      if (cmd === CMD.INFO) return this.reply([...HDR, RPL.INFO, 1, ...[...'1.6.2'].map(c => c.charCodeAt(0)), 0xF7]);
+      if (cmd === CMD.INFO) return this.reply([...HDR, RPL.INFO, 1, ...[...this.fw].map(c => c.charCodeAt(0)), 0xF7]);
       if (cmd === CMD.SET) {
         const p = d[5], v = d[6] | (d[7] << 7);
         if (p === P.SRC || p === P.TPT) { this.run = [false, false]; this.pend = [false, false]; this.stopPend = [false, false]; this.loopTick = 0; }
@@ -745,6 +746,17 @@
   }
 
   // Point at the flasher when a newer release is on this site
+  // true if the connected DCLK's firmware is at least version v (e.g. '1.6.3')
+  function fwAtLeast(v) {
+    if (!link || !link.fw) return false;
+    const num = x => String(x).replace(/^v/i, '').split('.').map(Number);
+    const [a, b] = [num(link.fw), num(v)];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    }
+    return true;
+  }
+
   async function checkForUpdate(fw) {
     try {
       const m = await (await fetch('manifest.json?v=' + Date.now())).json();
@@ -852,11 +864,13 @@
     const extPresent = s ? s.extPresent : false, extBpm = s ? s.extBpm : 0;
     const hostRunning = s ? s.hostRunning : false;
 
-    // Screen, as the firmware draws it: the beat bar only drops while an output runs
+    // Screen, as the firmware draws it: the beat bars move while an output runs,
+    // or (firmware 1.6.3+) while the host plays in USB / HOST mode
     const ticking = s && (s.run[0] || s.run[1] || (hostGrid && hostRunning));
     const outRunning = s && (s.run[0] || s.run[1]);
+    const barsLive = ticking && (outRunning || fwAtLeast('1.6.3'));
     if (!s) drawOled('DCLK', -1, true, null);
-    else drawOled(ext ? `EXT: ${extPresent && extBpm ? Math.round(extBpm) : '--'}` : `BPM: ${bpm}`, outRunning ? s.beat : -1, false, s.run);
+    else drawOled(ext ? `EXT: ${extPresent && extBpm ? Math.round(extBpm) : '--'}` : `BPM: ${bpm}`, barsLive ? s.beat : -1, false, s.run);
     ui.oledSrc.textContent = !s ? '--' : ext ? (hostGrid ? (hostRunning ? 'Host play' : 'Host stop') : 'USB free') : 'Int';
     ui.oledMeta.textContent = `${ticking ? s.bar + 1 : 1}/${wait}`;
     drawRuler(wait, ticking ? s.bar : -1);
